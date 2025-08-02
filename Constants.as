@@ -1,0 +1,24 @@
+const string CLUB_ID = "98965";
+const string CAMPAIGN_ID = "99435";
+
+const array<string> HEX_CHARS = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"};
+
+const array<array<uint>> SCORING_TABLE = {
+    {20,16,11,6,1},  // White maps
+    {25,20,14,8,2},  // Green maps  
+    {30,24,17,11,4}, // Blue maps
+    {35,28,21,14,7}, // Red maps
+    {40,33,25,18,10} // Black maps
+};
+
+const array<string> TIER_NAMES = {"White", "Green", "Blue", "Red", "Black"};
+const array<string> MEDAL_NAMES = {"Author", "Gold", "Silver", "Bronze", "Finish"};
+
+const string SAVE_LOC = IO::FromStorageFolder("leaderboard_" + CLUB_ID + "_" + CAMPAIGN_ID + ".json");
+
+const vec3 AUTH_BUTTON = vec3(0.3, 0.9, 0.6);
+const vec3 GOLD_BUTTON = vec3(0.15, 1, 0.7);
+const vec3 SILV_BUTTON = vec3(0, 0, 0.6);
+const vec3 BRON_BUTTON = vec3(0.1, 0.8, 0.5);
+const vec3 FINI_BUTTON = vec3(0.56, 0.5, 0.7);
+const vec3 NOFI_BUTTON = vec3(0, 0, 0);
