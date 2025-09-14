@@ -1,5 +1,5 @@
 void LoadLeaderboardFromFile() {
-    string filename = SAVE_LOC;
+    string filename = SaveLoc();
     
     try {
         if (!IO::FileExists(filename)) {
@@ -17,7 +17,7 @@ void LoadLeaderboardFromFile() {
             return;
         }
         
-        campaignData.lastUpdate = uint64(root.Get("lastUpdate", int64(0)));
+        campaignData.lastLeaderboardUpdate = uint64(root.Get("lastUpdate", int64(0)));
 
         Json::Value campaignMapsArray = root.Get("campaignMapUids", Json::Value());
         if (campaignMapsArray.GetType() == Json::Type::Array) {
@@ -86,17 +86,6 @@ void LoadLeaderboardFromFile() {
                     playerScore.totalScore = totalScore;
                     playerScore.completedMaps = completedMaps;
                     
-                    // Load map times
-                    Json::Value mapTimesObj = playerObj.Get("mapTimes", Json::Value());
-                    if (mapTimesObj.GetType() == Json::Type::Object) {
-                        auto timeKeys = mapTimesObj.GetKeys();
-                        for (uint j = 0; j < timeKeys.Length; j++) {
-                            string mapUid = timeKeys[j];
-                            uint time = uint(mapTimesObj.Get(mapUid, 0));
-                            playerScore.mapTimes[mapUid] = time;
-                        }
-                    }
-                    
                     campaignData.leaderboard.InsertLast(playerScore);
                 }
             }
@@ -115,12 +104,12 @@ void LoadLeaderboardFromFile() {
 void SaveLeaderboardToFile() {
     print("Saving leaderboard to file...");
     
-    string filename = SAVE_LOC;
+    string filename = SaveLoc();
     
     Json::Value root = Json::Object();
-    root["campaignId"] = CAMPAIGN_ID;
-    root["clubId"] = CLUB_ID;
-    root["lastUpdate"] = int64(campaignData.lastUpdate);
+    root["campaignId"] = campaignData.campaignId;
+    root["clubId"] = campaignData.clubId;
+    root["lastUpdate"] = int64(campaignData.lastLeaderboardUpdate);
     root["totalMaps"] = int(campaignData.campaignMapUids.Length);
 
     Json::Value campaignMapsArray = Json::Array();
@@ -148,15 +137,6 @@ void SaveLeaderboardToFile() {
         playerObj["totalScore"] = int(player.totalScore);
         playerObj["completedMaps"] = int(player.completedMaps);
         playerObj["rank"] = int(i + 1);
-        
-        Json::Value mapTimesObj = Json::Object();
-        auto mapKeys = player.mapTimes.GetKeys();
-        for (uint j = 0; j < mapKeys.Length; j++) {
-            string mapUid = mapKeys[j];
-            uint time = uint(player.mapTimes[mapUid]);
-            mapTimesObj[mapUid] = int(time);
-        }
-        playerObj["mapTimes"] = mapTimesObj;
         
         leaderboardArray.Add(playerObj);
     }

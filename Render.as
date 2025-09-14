@@ -1,7 +1,7 @@
 void Render() {
     CheckCurrentMap();
     
-    if (showOverlay && overlayVisible && isInCampaignMap) {
+    if (showOverlay && CheckCurrentMap()) {
         RenderOverlay();
     }
     
@@ -27,7 +27,7 @@ void RenderOverlay() {
             UI::Text("\\$8f0Rank: \\$fff#" + campaignData.currentPlayerRank);
         }
         
-        if (isInCampaignMap && currentMapUid != "") {
+        if (CheckCurrentMap()) {
             uint currentMapMedal = GetPlayerMedal(currentMapUid);
             if (currentMapMedal < 5) {
                 UI::Text("\\$8f0Current map medal:");
@@ -39,10 +39,6 @@ void RenderOverlay() {
         if (campaignData.isLoading) {
             UI::Text("\\$ff0Updating leaderboard...");
         }
-        
-        if (campaignData.lastUpdate > 0) {
-            UI::Text("\\$888Last updated: " + Time::FormatString("%H:%M", campaignData.lastUpdate));
-        }
     }
     UI::End();
 }
@@ -52,13 +48,15 @@ void RenderLeaderboardWindow() {
     UI::SetNextWindowSize(int(leaderboardSize.x), int(leaderboardSize.y), UI::Cond::FirstUseEver);
     
     if (UI::Begin("Campaign Leaderboard", showLeaderboard)) {
-        if (campaignData.isLoading) {
-            UI::Text("Building leaderboard, please wait...");
+        if (!initialLoadComplete) {
+            UI::Text("Plugin initializing, please wait...");
+        } else if (campaignData.isLoading) {
+            UI::Text("Refreshing leaderboard, please wait...");
         } else if (campaignData.leaderboard.Length == 0) {
             UI::Text("No leaderboard data available.");
-            UI::Text("Click 'Rebuild Leaderboard' to fetch data.");
+            UI::Text("Connection status: " + (sessionData.sessionToken == "" ? "Not connected" : "Connected"));
         } else {
-            if (UI::BeginTable("leaderboard", 4, UI::TableFlags::Borders | UI::TableFlags::RowBg)) { // IMPROVE
+            if (UI::BeginTable("leaderboard", 4, UI::TableFlags::Borders | UI::TableFlags::RowBg)) {
                 UI::TableSetupColumn("Rank", UI::TableColumnFlags::WidthFixed, 50);
                 UI::TableSetupColumn("Player", UI::TableColumnFlags::WidthStretch);
                 UI::TableSetupColumn("Score", UI::TableColumnFlags::WidthFixed, 80);
@@ -105,13 +103,40 @@ void RenderLeaderboardWindow() {
         
         UI::Separator();
         
-        if (UI::Button("Rebuild Leaderboard")) {
-            BuildFullLeaderboard();
+        // Refresh button with cooldown info
+        bool canRefresh = CanRefreshLeaderboard();
+        if (!canRefresh) {
+            UI::BeginDisabled();
         }
         
-        if (campaignData.lastUpdate > 0) {
-            UI::Text("Last updated: " + Time::FormatString("%Y-%m-%d %H:%M:%S", campaignData.lastUpdate));
+        if (UI::Button("Refresh Leaderboard")) {
+            ManualRefreshLeaderboard();
         }
+        
+        if (!canRefresh) {
+            UI::EndDisabled();
+            UI::SameLine();
+            UI::Text("(" + GetLeaderboardCooldownSeconds() + "s cooldown)");
+        }
+        
+        if (campaignData.lastLeaderboardUpdate > 0) {
+            UI::Text("Last updated: " + Time::FormatString("%Y-%m-%d %H:%M:%S", campaignData.lastLeaderboardUpdate));
+        }
+        
+        // Connection status
+        UI::Separator();
+        string status = "Disconnected";
+        string color = "\\$f40";
+        if (sessionData.sessionToken != "") {
+            if (Time::Stamp < sessionData.tokenExpiry) {
+                status = "Connected";
+                color = "\\$8f0";
+            } else {
+                status = "Token expired";
+                color = "\\$ff0";
+            }
+        }
+        UI::Text(color + "Status: " + status);
     }
     UI::End();
 }
@@ -123,14 +148,14 @@ void RenderPluginMenu() {
     if(UI::Begin("Clip Campaign Challenge", showPluginmenu)){
 
         UI::BeginTabBar("TabBar", UI::TabBarFlags::None);
-        if(UI::BeginTabItem("Clip Campaign Challenge Settings", UI::TabItemFlags::None)){
+        if(UI::BeginTabItem("Campaign Challenge Settings", UI::TabItemFlags::None)){
 
             if (UI::Button("Open Leaderboard")) {
                 showLeaderboard = true;
             }
             
-            if (UI::Button("Rebuild Leaderboard")) {
-                BuildFullLeaderboard();
+            if (UI::Button("Refresh Leaderboard")) {
+                ManualRefreshLeaderboard();
             }
             
             UI::Separator();
@@ -142,15 +167,31 @@ void RenderPluginMenu() {
                 UI::Text("Your current rank: #" + campaignData.currentPlayerRank);
             }
             
-            if (campaignData.lastUpdate > 0) {
-                UI::Text("Last update: " + Time::FormatString("%Y-%m-%d %H:%M:%S", campaignData.lastUpdate));
+            if (campaignData.lastLeaderboardUpdate > 0) {
+                UI::Text("Last leaderboard update: " + Time::FormatString("%Y-%m-%d %H:%M:%S", campaignData.lastLeaderboardUpdate));
             }
             
-            if (campaignData.isLoading) {
-                UI::Text("\\$ff0Status: Building leaderboard...");
+            UI::Separator();
+            UI::Text("Backend Status:");
+            
+            if (sessionData.sessionToken == "") {
+                UI::Text("\\$f40Connection: Disconnected");
+            } else if (Time::Stamp < sessionData.tokenExpiry) {
+                UI::Text("\\$8f0Connection: Connected");
+                uint hoursLeft = uint((sessionData.tokenExpiry - Time::Stamp) / (60 * 60 * 1000));
+                UI::Text("Token expires in: " + hoursLeft + " hours");
+            } else {
+                UI::Text("\\$ff0Connection: Token expired");
+            }
+            
+            if (!initialLoadComplete) {
+                UI::Text("\\$ff0Status: Initializing...");
+            } else if (campaignData.isLoading) {
+                UI::Text("\\$ff0Status: Refreshing data...");
             } else {
                 UI::Text("\\$8f0Status: Ready");
             }
+            
             UI::EndTabItem();
         }
 
@@ -170,24 +211,13 @@ void RenderPluginMenu() {
         UI::EndTabBar();
     }
     UI::End();
+}
 
-//     if (UI::CollapsingHeader("Clip Campaign Challenge Settings")) {
-//         showOverlay = UI::Checkbox("Show Score Overlay", showOverlay);
-        
-//         UI::Separator();
-        
-        
-//     }
-    
-//     if (UI::CollapsingHeader("Scoring Table")) {
-//         RenderScoringTable();
-//     }
-// #if TMNEXT
-//     if (!hasPermissions) return;
-// #endif
-//     if (UI::CollapsingHeader("Campaign Maps")) {
-//     RenderCampaignMapsGrid();
-//     }
+void RefreshPlayerRecordsAsync() {
+    if (RefreshPlayerRecords()) {
+        SaveLeaderboardToFile();
+        print("Player records refreshed successfully");
+    }
 }
 
 void RenderScoringTable() {
@@ -254,7 +284,6 @@ void RenderScoringTable() {
     }
     
     UI::Unindent();
-    
 }
 
 void RenderCampaignMapsGrid() {
@@ -262,7 +291,7 @@ void RenderCampaignMapsGrid() {
     UI::Text("\\$888Click any map to load it directly");
     
     if (campaignData.campaignMapUids.Length == 0) {
-        UI::Text("\\$f80No campaign maps loaded. Please rebuild the leaderboard first.");
+        UI::Text("\\$f80No campaign maps loaded. Please check your connection.");
         return;
     }
     
@@ -299,45 +328,6 @@ void RenderCampaignMapsGrid() {
             if (tier < 4) UI::SameLine();
         }
     }
-    
-    // for (uint tier = 0; tier < 5; tier++) {
-    //     UI::Text(GetTierColorCode(tier) + TIER_NAMES[tier] + " Tier:");
-        
-    //     for (uint mapInTier = 0; mapInTier < 5; mapInTier++) {
-    //         uint mapIndex = (tier * 5) + mapInTier;
-            
-    //         if (mapIndex >= campaignData.campaignMapUids.Length) {
-    //             UI::BeginDisabled();
-    //             UI::Button("Empty##" + tier + "_" + mapInTier);
-    //             UI::EndDisabled();
-    //         } else {
-    //             string mapUid = campaignData.campaignMapUids[mapIndex];
-    //             uint playerMedal = GetPlayerMedal(mapUid);
-                
-    //             UI::BeginGroup();
-                
-    //             string buttonLabel = GetMapButtonWithMedal(mapUid, mapIndex + 1);
-                
-    //             vec3 medalColorHSV = GetMedalColorHSV(playerMedal);
-
-    //             if (UI::ButtonColored(buttonLabel + "##" + tier + "_" + mapInTier, medalColorHSV.x, medalColorHSV.y, medalColorHSV.z)) {
-    //                 LoadMapDirectly(mapUid);
-    //             }
-                
-    //             UI::EndGroup();
-                
-    //             // Show tooltip with map info on hover
-    //             if (UI::IsItemHovered()) {
-    //                 RenderMapTooltip(mapUid, playerMedal);
-    //             }
-    //         }
-            
-    //         // Keep buttons on same line (except last one)
-    //         if (mapInTier < 4) UI::SameLine();
-    //     }
-        
-    //     UI::Separator();
-    // }
 }
 
 void RenderMapTooltip(const string &in mapUid, uint playerMedal) {
@@ -348,7 +338,7 @@ void RenderMapTooltip(const string &in mapUid, uint playerMedal) {
         
         UI::Text("\\$fff" + mapInfo.name);
         UI::Separator();
-        UI::Text("\\$8f0Author: " + FormatTime(mapInfo.authorTime)); // _____________________ IMPROVE
+        UI::Text("\\$8f0Author: " + FormatTime(mapInfo.authorTime));
         UI::Text("\\$fd0Gold: " + FormatTime(mapInfo.goldTime));
         UI::Text("\\$cccSilver: " + FormatTime(mapInfo.silverTime));
         UI::Text("\\$c83Bronze: " + FormatTime(mapInfo.bronzeTime));
@@ -379,6 +369,6 @@ void RenderMapTooltip(const string &in mapUid, uint playerMedal) {
 
 void RenderMenu(){
     if (UI::MenuItem("\\$fd0" + Icons::Trophy + " \\$fffClip Campaign Challenge")) {
-    showPluginmenu = !showPluginmenu;
-  }
+        showPluginmenu = !showPluginmenu;
+    }
 }

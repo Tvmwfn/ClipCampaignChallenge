@@ -20,28 +20,11 @@ class MapData {
     }
 }
 
-class PlayerRecord {
-    string accountId;
-    string playerName;
-    uint recordTime;
-    uint position;
-    
-    PlayerRecord() {}
-    
-    PlayerRecord(const string &in id, const string &in name, uint time, uint pos) {
-        accountId = id;
-        playerName = name;
-        recordTime = time;
-        position = pos;
-    }
-}
-
 class PlayerScore {
     string accountId;
     string playerName;
     uint totalScore;
     uint completedMaps;
-    dictionary mapTimes; // mapUid -> uint (best time)
     
     PlayerScore() {
         totalScore = 0;
@@ -57,20 +40,46 @@ class PlayerScore {
 }
 
 class CampaignData {
+    string clubId;
+    string campaignId;
     array<string> campaignMapUids;
     dictionary mapData; // mapUid -> MapData
-    dictionary allRecords; // mapUid -> array<PlayerRecord>
+    dictionary playerRecords; // mapUid -> uint (pb)
     array<PlayerScore> leaderboard;
     string currentPlayerAccountId;
     uint currentPlayerScore;
     uint currentPlayerRank;
-    uint64 lastUpdate;
+    uint64 lastLeaderboardUpdate;
     bool isLoading;
     
     CampaignData() {
+        playerRecords = {};
         currentPlayerScore = 0;
         currentPlayerRank = 0;
-        lastUpdate = 0;
+        lastLeaderboardUpdate = 0;
         isLoading = false;
+    }
+}
+
+class SessionData{
+    string sessionToken;
+    uint tokenExpiry;
+    bool isAuthenticated;
+    bool submissionInProgress;
+    string pendingMapUid;
+    uint pendingTimeMs;
+    bool pbCheckInProgress;
+    int currentGamePb;
+    string currentMapUid;
+    string pbMonitoringStatus;
+
+    SessionData() {
+        pbMonitoringStatus = "Not started";
+        currentMapUid = "";
+        currentGamePb = -1;
+        pbCheckInProgress = false;
+        sessionToken = "";
+        isAuthenticated = false;
+        submissionInProgress = false;
     }
 }

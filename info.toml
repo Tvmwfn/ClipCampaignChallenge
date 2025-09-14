@@ -3,6 +3,7 @@ version = "1.0.0"
 name = "Clip Campaign Challenge"
 author = "tvmwfn"
 category = "Challenge"
+siteid = 748
 
 [script]
 dependencies = [ "NadeoServices" ]

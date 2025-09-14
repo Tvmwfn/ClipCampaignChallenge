@@ -1,24 +1,3 @@
-void UpdateCurrentPlayerStats() {
-    campaignData.currentPlayerScore = 0;
-    campaignData.currentPlayerRank = 0;
-    
-    // print("Looking for player with ID: '" + campaignData.currentPlayerAccountId + "' in " + campaignData.leaderboard.Length + " players");
-    
-    for (uint i = 0; i < campaignData.leaderboard.Length; i++) {
-        // print("Player " + i + ": '" + campaignData.leaderboard[i].accountId + "'");
-        if (campaignData.leaderboard[i].accountId == campaignData.currentPlayerAccountId) {
-            campaignData.currentPlayerScore = campaignData.leaderboard[i].totalScore;
-            campaignData.currentPlayerRank = i + 1;
-            // print("Found current player! Score: " + campaignData.currentPlayerScore + ", Rank: " + campaignData.currentPlayerRank);
-            break;
-        }
-    }
-    
-    if (campaignData.currentPlayerRank == 0) {
-        print("Current player not found in leaderboard!");
-    }
-}
-
 void GetCurrentPlayerInfo() {
     auto app = cast<CTrackMania>(GetApp());
     if (app is null) {
@@ -35,107 +14,111 @@ void GetCurrentPlayerInfo() {
     string localUser = network.PlayerInfo.WebServicesUserId;
     campaignData.currentPlayerAccountId = localUser;
     print("Got account from network: " + campaignData.currentPlayerAccountId);
-    // print(localUser);
-    
-    // if (localUser !is null) {
-    //     campaignData.currentPlayerAccountId = localUser;
-    //     print("Got account ID from UserMgr: " + campaignData.currentPlayerAccountId);
-    // } else {
-    //     print("Got account from network.PlayerInfo.Id.GetName()");
-    // }
-    
-    // // Alternative method if the above doesn't work
-    // if (campaignData.currentPlayerAccountId == "" || campaignData.currentPlayerAccountId == "0") {
-    //     // Try getting from menu manager
-    // auto menuMgr = app.MenuManager;
-    // if (menuMgr !is null && menuMgr.MenuCustom_CurrentManiaApp !is null) {
-    //     auto maniaApp = menuMgr.MenuCustom_CurrentManiaApp;
-    //     auto userMgr = maniaApp.UserMgr;
-    //     if (userMgr !is null && userMgr.Users.Length > 0) {
-    //         campaignData.currentPlayerAccountId = userMgr.Users[0].Id.GetName();
-    //         print("Got account ID from MenuManager: " + campaignData.currentPlayerAccountId);
-    //     }
-    // }
-    // }
-    
-    // print("Final current player account ID: '" + campaignData.currentPlayerAccountId + "'");
 }
 
-void CheckCurrentMap() {
+bool CheckCurrentMap() {
     auto app = cast<CTrackMania>(GetApp());
-    if (app is null) return;
-    
+    if (app is null) {
+        sessionData.currentMapUid = "";
+        return false;
+    }
     auto map = app.RootMap;
     if (map is null) {
-        isInCampaignMap = false;
-        overlayVisible = false;
-        return;
+        sessionData.currentMapUid = "";
+        return false;
     }
-    
-    string mapUid = map.EdChallengeId;
-    
-    // Check if this is one of our campaign maps
-    bool isCampaignMap = false;
+    string mapUid = map.MapInfo.MapUid;
+
+    if (mapUid == "") {
+        sessionData.currentMapUid = "";
+        return false;
+    }
     for (uint i = 0; i < campaignData.campaignMapUids.Length; i++) {
         if (campaignData.campaignMapUids[i] == mapUid) {
-            isCampaignMap = true;
-            break;
+            // print("Entered campaign map: " + mapUid);
+            sessionData.currentMapUid = mapUid;
+            return true;
         }
     }
+    sessionData.currentMapUid = "";
+    return false;
+}
+
+void CheckIfNewPBAsync() {
+    GetGamePBAsync();
     
-    if (isCampaignMap != isInCampaignMap || mapUid != currentMapUid) {
-        isInCampaignMap = isCampaignMap;
-        currentMapUid = mapUid;
-        overlayVisible = isCampaignMap;
+    // Wait for the result (with timeout to avoid infinite loops)
+    int timeout = 0;
+    while(sessionData.currentGamePb == -1 && timeout < 50) { // 5 second timeout
+        sleep(100);
+        timeout++;
+    }
+    
+    if(sessionData.currentGamePb == -1) {
+        sessionData.pbCheckInProgress = false;
+        return;
+    }
+    
+    // Now check for new PB with the retrieved data
+    try {
+        if (!campaignData.playerRecords.Exists(sessionData.currentMapUid) && sessionData.currentGamePb > 0) {
+            // First time record
+            SubmitNewRecord();
+        } else if (campaignData.playerRecords.Exists(sessionData.currentMapUid) && sessionData.currentGamePb > 0) {
+            // Check if new time is better than existing record
+            int existingPB = int(campaignData.playerRecords[sessionData.currentMapUid]);
+            if (sessionData.currentGamePb < existingPB) {
+                SubmitNewRecord();
+            }
+        }
+    } catch {
+        print("Error checking for new PB");
+    }
+    
+    // Reset for next check (but don't reset sessionData - that's for SubmitNewPBAsync)
+    sessionData.pbCheckInProgress = false;
+}
+
+void GetGamePBAsync(){
+    try {
+        string mapUid = cast<CTrackMania>(GetApp()).RootMap.MapInfo.MapUid;
+        auto app = cast<CTrackMania>(GetApp());
+        auto network = cast<CTrackManiaNetwork>(app.Network);
         
-        if (isCampaignMap) {
-            print("Entered campaign map: " + mapUid);
+        if (network is null || network.ClientManiaAppPlayground is null) {
+            sessionData.currentGamePb = -1;
+            print("network not ready");
+            return;
         }
+        
+        auto scoreMgr = network.ClientManiaAppPlayground.ScoreMgr;
+        auto userMgr = network.ClientManiaAppPlayground.UserMgr;
+        
+        if (scoreMgr is null || userMgr is null || userMgr.Users.Length == 0) {
+            sessionData.currentGamePb = -1;
+            print("managers not ready");
+            return;
+        }
+        
+        MwId userId = userMgr.Users[0].Id;
+        int gamePB = scoreMgr.Map_GetRecord_v2(userId, mapUid, "PersonalBest", "", "TimeAttack", "");
+        
+        sessionData.currentGamePb = gamePB;
+        sessionData.currentMapUid = mapUid;
+        // print("found pb: "+sessionData.currentGamePb+ " and map: "+sessionData.currentMapUid);
+    } catch {
+        print("Error getting game PB");
+        sessionData.currentGamePb = -1;
+        sessionData.currentMapUid = "";
     }
 }
 
-void BuildFullLeaderboard() {
-    if (campaignData.isLoading) {
-        print("Leaderboard build already in progress...");
-        return;
-    }
-    
-    campaignData.isLoading = true;
-    print("Starting full leaderboard build...");
-    
-    startnew(BuildLeaderboardAsync);
-}
-
-void BuildLeaderboardAsync() {
-    print("Getting campaign maps...");
-    if (!GetCampaignMaps()) {
-        campaignData.isLoading = false;
-        return;
-    }
-    
-    print("Getting map information and medal times...");
-    if (!GetMapsInformation()) {
-        campaignData.isLoading = false;
-        return;
-    }
-    
-    print("Collecting records from all maps...");
-    if (!GetAllMapRecords()) {
-        campaignData.isLoading = false;
-        return;
-    }
-    
-    print("Calculating scores and building leaderboard...");
-    CalculateLeaderboard();
-    
-    UpdatePlayerNamesInLeaderboard();
-    
-    print("Saving leaderboard to file...");
-    SaveLeaderboardToFile();
-    
-    campaignData.lastUpdate = Time::Stamp;
-    campaignData.isLoading = false;
-    print("Leaderboard build completed!");
+void SubmitNewRecord() {
+    print("sending record for submission");
+    sessionData.pendingMapUid = sessionData.currentMapUid;
+    sessionData.pendingTimeMs = sessionData.currentGamePb;
+    sessionData.submissionInProgress = true;
+    startnew(SubmitNewPBAsync);
 }
 
 string FormatTime(uint timeMs) {
@@ -148,55 +131,6 @@ string FormatTime(uint timeMs) {
     uint milliseconds = totalMs % 1000;
     
     return minutes + ":" + Text::Format("%02d", seconds) + "." + Text::Format("%03d", milliseconds);
-}
-
-void CalculateLeaderboard() {
-    print("Calculating player scores...");
-    
-    campaignData.leaderboard.RemoveRange(0, campaignData.leaderboard.Length);
-    dictionary playerScores; // accountId -> PlayerScore
-    
-    for (uint i = 0; i < campaignData.campaignMapUids.Length; i++) {
-        string mapUid = campaignData.campaignMapUids[i];
-        
-        if (!campaignData.allRecords.Exists(mapUid)) continue;
-        if (!campaignData.mapData.Exists(mapUid)) continue;
-        
-        auto@ records = cast<array<PlayerRecord>>(campaignData.allRecords[mapUid]);
-        auto@ mapInfo = cast<MapData>(campaignData.mapData[mapUid]);
-        
-        for (uint j = 0; j < records.Length; j++) {
-            PlayerRecord@ record = records[j];
-            
-            PlayerScore@ playerScore = null;
-            if (playerScores.Exists(record.accountId)) {
-                @playerScore = cast<PlayerScore>(playerScores[record.accountId]);
-            } else {
-                string displayName = GetPlayerDisplayName(record.accountId);
-                @playerScore = PlayerScore(record.accountId, displayName);
-                playerScores[record.accountId] = @playerScore;
-            }
-            
-            uint mapScore = CalculateMapScore(record.recordTime, mapInfo);
-            playerScore.totalScore += mapScore;
-            playerScore.completedMaps++;
-            playerScore.mapTimes[mapUid] = record.recordTime;
-        }
-    }
-    
-    auto keys = playerScores.GetKeys();
-    for (uint i = 0; i < keys.Length; i++) {
-        auto@ playerScore = cast<PlayerScore>(playerScores[keys[i]]);
-        campaignData.leaderboard.InsertLast(playerScore);
-    }
-    
-    campaignData.leaderboard.Sort(function(a, b) {
-        const PlayerScore@ scoreA = a;
-        const PlayerScore@ scoreB = b;
-        return scoreB.totalScore < scoreA.totalScore;
-    });
-    
-    UpdateCurrentPlayerStats();
 }
 
 string GetPlayerDisplayName(const string &in accountId) {
@@ -347,23 +281,12 @@ void RenderMedalImage(uint medalType, float size = 48.0f) {
 }
 
 uint GetPlayerMedal(const string &in mapUid) {
-    if (campaignData.currentPlayerAccountId == "") return 5;
-    
-    for (uint i = 0; i < campaignData.leaderboard.Length; i++) {
-        if (campaignData.leaderboard[i].accountId == campaignData.currentPlayerAccountId) {
-            if (campaignData.leaderboard[i].mapTimes.Exists(mapUid)) {
-                uint playerTime = uint(campaignData.leaderboard[i].mapTimes[mapUid]);
-                
-                if (campaignData.mapData.Exists(mapUid)) {
-                    MapData@ mapInfo = cast<MapData>(campaignData.mapData[mapUid]);
-                    return GetMedalType(playerTime, mapInfo);
-                }
-            }
-            break;
-        }
-    }
-    
-    return 5; // Not completed
+    if (campaignData.currentPlayerAccountId == "" || !campaignData.playerRecords.Exists(mapUid)) return 5;
+
+    MapData@ mapInfo = cast<MapData>(campaignData.mapData[mapUid]);
+    uint playerTime = uint(campaignData.playerRecords[mapUid]);
+
+    return GetMedalType(playerTime, mapInfo);
 }
 
 string GetMapButtonWithMedal(const string &in mapUid, uint mapNumber) {
@@ -436,3 +359,27 @@ void LoadMapDirectly(const string &in mapUid) {
     }
 }
 
+void SortLeaderboardByScore() {
+    if (campaignData is null || campaignData.leaderboard.Length <= 1) {
+        return;
+    }
+    
+    for (uint i = 0; i < campaignData.leaderboard.Length - 1; i++) {
+        for (uint j = 0; j < campaignData.leaderboard.Length - 1 - i; j++) {
+            if (campaignData.leaderboard[j].totalScore < campaignData.leaderboard[j + 1].totalScore) {
+                PlayerScore temp = campaignData.leaderboard[j];
+                campaignData.leaderboard[j] = campaignData.leaderboard[j + 1];
+                campaignData.leaderboard[j + 1] = temp;
+            }
+        }
+    }
+}
+
+bool CanRefreshLeaderboard() {
+    return (Time::Stamp - campaignData.lastLeaderboardUpdate) >= LEADERBOARD_COOLDOWN;
+}
+
+uint GetLeaderboardCooldownSeconds() {
+    if (CanRefreshLeaderboard()) return 0;
+    return uint(LEADERBOARD_COOLDOWN - (Time::Stamp - campaignData.lastLeaderboardUpdate));
+}
